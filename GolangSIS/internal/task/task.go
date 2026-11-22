@@ -25,9 +25,12 @@ var (
 // Status describes the current stage of a task's lifecycle.
 type Status string
 
-// Lifecycle: Pending -> Processing -> Completed (or Failed).
+// Lifecycle: Pending -> Queued -> Processing -> Completed (or Failed).
+// A pending task can also be processed synchronously (Pending -> Processing),
+// and a queued task goes back to Pending if the queue turns out to be full.
 const (
 	StatusPending    Status = "pending"
+	StatusQueued     Status = "queued"
 	StatusProcessing Status = "processing"
 	StatusCompleted  Status = "completed"
 	StatusFailed     Status = "failed"
@@ -36,7 +39,8 @@ const (
 // allowedTransitions lists, for every status, the statuses it may move to.
 // Completed and Failed are terminal states.
 var allowedTransitions = map[Status][]Status{
-	StatusPending:    {StatusProcessing},
+	StatusPending:    {StatusQueued, StatusProcessing},
+	StatusQueued:     {StatusProcessing, StatusPending},
 	StatusProcessing: {StatusCompleted, StatusFailed},
 	StatusCompleted:  nil,
 	StatusFailed:     nil,
@@ -120,7 +124,19 @@ func (t *Task) transition(next Status) error {
 	return nil
 }
 
-// Start moves the task from Pending to Processing.
+// Enqueue moves the task from Pending to Queued (it is accepted by the worker pool).
+func (t *Task) Enqueue() error {
+	return t.transition(StatusQueued)
+}
+
+// Unqueue moves the task from Queued back to Pending.
+// It is used to roll back an Enqueue when the queue turned out to be full.
+func (t *Task) Unqueue() error {
+	return t.transition(StatusPending)
+}
+
+// Start moves the task from Pending (synchronous processing) or
+// Queued (a worker took it from the queue) to Processing.
 func (t *Task) Start() error {
 	return t.transition(StatusProcessing)
 }
