@@ -1,6 +1,7 @@
 package task
 
 import (
+	"context"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -13,11 +14,34 @@ type Processor interface {
 	Process(input string) (Result, error)
 }
 
+// ContextProcessor is an optional extension of Processor (Checkpoint 3).
+// A processor that implements it can stop early when ctx is canceled or its
+// deadline expires; in that case it must return ctx.Err() (or an error wrapping it).
+// Service prefers ProcessContext over Process when it is available.
+type ContextProcessor interface {
+	Processor
+	ProcessContext(ctx context.Context, input string) (Result, error)
+}
+
+// cancelCheckEvery is how many words TextAnalyzer processes between two
+// checks of the context. Checking on every word would be needlessly slow.
+const cancelCheckEvery = 1024
+
 // TextAnalyzer is the Processor for this project: it calculates text statistics.
 type TextAnalyzer struct{}
 
 // Process analyzes the text and returns statistics about it.
-func (TextAnalyzer) Process(input string) (Result, error) {
+// It is the Checkpoint 1 API and never gets canceled.
+func (a TextAnalyzer) Process(input string) (Result, error) {
+	return a.ProcessContext(context.Background(), input)
+}
+
+// ProcessContext analyzes the text like Process, but stops and returns ctx.Err()
+// if the context is canceled or its deadline expires during the analysis.
+func (TextAnalyzer) ProcessContext(ctx context.Context, input string) (Result, error) {
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
 	if err := ValidateInput(input); err != nil {
 		return Result{}, err
 	}
@@ -30,7 +54,12 @@ func (TextAnalyzer) Process(input string) (Result, error) {
 	freq := make(map[string]int)
 	longestLen := 0
 
-	for _, token := range strings.Fields(input) {
+	for i, token := range strings.Fields(input) {
+		if i%cancelCheckEvery == cancelCheckEvery-1 {
+			if err := ctx.Err(); err != nil {
+				return Result{}, err
+			}
+		}
 		word := normalizeWord(token)
 		if word == "" { // a token made only of punctuation, e.g. "-" or "..."
 			continue
