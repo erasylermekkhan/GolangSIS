@@ -20,6 +20,8 @@ type Repository interface {
 	// the stored task is left unchanged. Modify returns a copy of the stored task.
 	// fn must be short and must not call the repository.
 	Modify(id int, fn func(*Task) error) (Task, error)
+	// Delete removes the task with the given ID or returns ErrNotFound.
+	Delete(id int) error
 	// List returns all tasks ordered by ID.
 	List() []Task
 }
@@ -98,6 +100,18 @@ func (r *MemoryRepository) Modify(id int, fn func(*Task) error) (Task, error) {
 	}
 	r.tasks[id] = updated
 	return updated, nil
+}
+
+// Delete removes the task with the given ID.
+func (r *MemoryRepository) Delete(id int) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if _, ok := r.tasks[id]; !ok {
+		return ErrNotFound
+	}
+	delete(r.tasks, id)
+	return nil
 }
 
 // List returns all tasks sorted by ID.
